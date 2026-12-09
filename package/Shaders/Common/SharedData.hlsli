@@ -88,7 +88,7 @@ namespace SharedData
 		float VisibilityBias;
 		uint4 ClusterSize;
 		uint ApplyOcclusion;
-		uint pad0[3];
+		uint3 pad1;
 	};
 
 	struct WetnessEffectsSettings

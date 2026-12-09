@@ -142,6 +142,7 @@ public:
 		float VisibilityBias;
 		uint ClusterSize[4];
 		uint ApplyOcclusion;
+		uint pad1[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 
