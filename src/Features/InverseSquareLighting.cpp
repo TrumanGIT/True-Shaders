@@ -32,12 +32,15 @@ void InverseSquareLighting::SetExtLightData(RE::NiLight* niLight, const RE::TESO
 		runtimeData->flags.set(LightLimitFix::LightFlags::Linear);
 	const auto rawFlags = ligh->data.flags.underlying();
 	if (rawFlags & (1u << 18)) {
-		logger::info("[PointLightOcclusion] light 0x{:08X} raw flags=0x{:08X} ({:u}) bit18={:u} negative={:u} spotShadow={:u} hemiShadow={:u} omniShadow={:u}",
-			ligh->formID, rawFlags, rawFlags, (rawFlags >> 18) & 1u,
-			static_cast<unsigned>((rawFlags & (1u << 2)) != 0),
-			static_cast<unsigned>((rawFlags & (1u << 10)) != 0),
-			static_cast<unsigned>((rawFlags & (1u << 11)) != 0),
-			static_cast<unsigned>((rawFlags & (1u << 12)) != 0));
+		logger::info(
+			"[PointLightOcclusion] light=0x{:08X} rawFlags=0x{:08X} bit18={} negative={} spotShadow={} hemiShadow={} omniShadow={}",
+			static_cast<std::uint32_t>(ligh->formID),
+			static_cast<std::uint32_t>(rawFlags),
+			(rawFlags >> 18) & 1u,
+			(rawFlags & (1u << 2)) != 0,
+			(rawFlags & (1u << 10)) != 0,
+			(rawFlags & (1u << 11)) != 0,
+			(rawFlags & (1u << 12)) != 0);
 
 		if (ligh->data.flags.any(RE::TES_LIGHT_FLAGS::kNegative, RE::TES_LIGHT_FLAGS::kSpotShadow, RE::TES_LIGHT_FLAGS::kHemiShadow, RE::TES_LIGHT_FLAGS::kOmniShadow)) {
 			logger::info("[PointLightOcclusion] form 0x{:08X} is flagged but skipped (shadow/negative light)", ligh->formID);

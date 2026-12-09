@@ -1,18 +1,5 @@
 #include "PointLightOcclusion.h"
 
-#include "Effects11.h"
-#include "RE/B/BSGeometry.h"
-#include "RE/B/BSTriShape.h"
-#include "RE/B/BSVisit.h"
-#include "RE/N/NiAlphaProperty.h"
-#include "RE/N/NiAVObject.h"
-#include "RE/N/NiBound.h"
-#include "RE/N/NiPoint3.h"
-#include "RE/T/TES.h"
-#include "RE/T/TESForm.h"
-#include "RE/T/TESObjectLIGH.h"
-#include "RE/T/TESObjectREFR.h"
-#include "RE/T/TESObjectSTAT.h"
 
 namespace
 {
@@ -29,7 +16,9 @@ void PointLightOcclusion::BeginFrame(bool a_enabled)
 
 	enabled = a_enabled;
 	Reset();
-	logger::info("[PO] {} pass {:u}", a_enabled ? "enabled (re-collecting)" : "disabled (releasing shapes)", passId);
+	logger::info("[PO] {} pass {}",
+		a_enabled ? "enabled (re-collecting)" : "disabled (releasing shapes)",
+		passId);
 }
 
 void PointLightOcclusion::SetEnabled(bool a_enabled)
@@ -80,7 +69,12 @@ void PointLightOcclusion::EndFrame()
 	currentLights.clear();
 }
 
-void PointLightOcclusion::CollectTarget(const RE::NiLight* a_light, RE::FormID a_formID, float a_radius, eastl::vector<RE::NiPointer<RE::BSTriShape>>& a_shapes)
+
+void PointLightOcclusion::CollectTarget(
+	const RE::NiLight* a_light,
+	RE::FormID a_formID,
+	float a_radius,
+	eastl::vector<RE::NiPointer<RE::BSTriShape>>& a_shapes)
 {
 	const auto pos = a_light->world.translate;
 	const auto touches = [&pos, a_radius](const RE::NiBound& a_bound) {
@@ -92,16 +86,18 @@ void PointLightOcclusion::CollectTarget(const RE::NiLight* a_light, RE::FormID a
 
 	auto* lighForm = RE::TESForm::LookupByID(a_formID);
 	auto* ligh = lighForm ? lighForm->As<RE::TESObjectLIGH>() : nullptr;
-	const auto rawFlags = ligh ? ligh->data.flags.underlying() : 0u;
+	const std::uint32_t rawFlags = ligh ? ligh->data.flags.underlying() : 0u;
 
-	logger::info("[PO pass {:u}] TARGET begin light={:p} form=0x{:08X} pos=({:f},{:f},{:f}) radius={:f} rawFlags=0x{:08X} ({:u}) bit18={:u}",
-		passId, reinterpret_cast<const void*>(a_light), a_formID, pos.x, pos.y, pos.z, a_radius,
+	logger::info(
+		"[PO pass {}] TARGET begin light={} form=0x{:08X} pos=({},{},{}) radius={} rawFlags=0x{:08X} ({}) bit18={}",
+		passId, fmt::ptr(a_light),
+		static_cast<std::uint32_t>(a_formID),
+		pos.x, pos.y, pos.z, a_radius,
 		rawFlags, rawFlags, (rawFlags >> 18) & 1u);
 
 	auto* tes = RE::TES::GetSingleton();
 	if (!tes) {
-		logger::info("[PO pass {:u}] TARGET end light={:p} form=0x{:08X} statics={:u} staticsOutside={:u} meshes={:u} collected={:u} skipped={:u} shapesHeld={:u}",
-			passId, reinterpret_cast<const void*>(a_light), a_formID, statics, staticsOutside, meshes, collected, skipped, a_shapes.size());
+		logger::info("[PO pass {}] TARGET end: TES unavailable", passId);
 		return;
 	}
 
@@ -112,6 +108,7 @@ void PointLightOcclusion::CollectTarget(const RE::NiLight* a_light, RE::FormID a
 		auto* base = a_ref->GetBaseObject();
 		if (!base || !base->Is(RE::FormType::Static))
 			return RE::BSContainer::ForEachResult::kContinue;
+
 		++statics;
 
 		auto* root = a_ref->Get3D();
@@ -128,83 +125,119 @@ void PointLightOcclusion::CollectTarget(const RE::NiLight* a_light, RE::FormID a
 		const auto refFormID = a_ref->GetFormID();
 		const auto statFormID = base->GetFormID();
 		const auto rootBound = root->worldBound;
+		const float distance = rootBound.center.GetDistance(pos);
 
 		std::uint32_t refCollected = 0, refSkipped = 0;
 
-		RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
-			auto* tri = a_geometry->AsTriShape();
-			const auto& runtime = a_geometry->GetGeometryRuntimeData();
-			const auto triData = tri ? tri->GetTrishapeRuntimeData() : RE::BSTriShape::TRISHAPE_RUNTIME_DATA{};
-			const auto* renderer = runtime.rendererData;
-			const std::uint32_t stride = renderer ? renderer->vertexDesc.GetSize() : 0u;
-			const bool vb = renderer && renderer->vertexBuffer != nullptr;
-			const bool ib = renderer && renderer->indexBuffer != nullptr;
-			const bool vv = renderer && renderer->rawVertexData != nullptr;
-			const bool iv = renderer && renderer->rawIndexData != nullptr;
+		RE::BSVisit::TraverseScenegraphGeometries(
+			root,
+			[&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
+				auto* tri = a_geometry->AsTriShape();
+				const auto& runtime = a_geometry->GetGeometryRuntimeData();
+				const auto triData = tri ? tri->GetTrishapeRuntimeData() : RE::BSTriShape::TRISHAPE_RUNTIME_DATA{};
 
-			const bool alpha = runtime.alphaProperty.get() != nullptr;
-			std::uint16_t alphaFlags = 0;
-			bool alphaTest = false;
-			bool alphaBlend = false;
-			if (alpha) {
-				auto* ap = runtime.alphaProperty.get();
-				alphaFlags = ap->alphaFlags;
-				alphaTest = ap->GetAlphaTesting();
-				alphaBlend = ap->GetAlphaBlending();
-			}
+				auto* renderer = runtime.rendererData;
+				const std::uint32_t stride = renderer ? renderer->vertexDesc.GetSize() : 0u;
 
-			const bool skinned = runtime.skinInstance.get() != nullptr;
-			const bool inside = touches(a_geometry->worldBound);
+				const bool vb = renderer && renderer->vertexBuffer != nullptr;
+				const bool ib = renderer && renderer->indexBuffer != nullptr;
+				const bool vv = renderer && renderer->rawVertexData != nullptr;
+				const bool iv = renderer && renderer->rawIndexData != nullptr;
 
-			const char* reason = nullptr;
-			if (!tri)
-				reason = "not-tri-shape";
-			else if (!inside)
-				reason = "outside-light-bounds";
-			else if (!renderer)
-				reason = "no-renderer-data";
-			else if (skinned)
-				reason = "skinned";
-			else if (alpha)
-				reason = "alpha-property";
+				const bool alpha = runtime.alphaProperty.get() != nullptr;
+				std::uint16_t alphaFlags = 0;
+				bool alphaTest = false;
+				bool alphaBlend = false;
 
-			const char* shape = tri ? tri->name.c_str() : a_geometry->name.c_str();
-			if (!shape || !*shape)
-				shape = "<unnamed>";
+				if (alpha) {
+					auto* ap = runtime.alphaProperty.get();
+					alphaFlags = ap->alphaFlags;
+					alphaTest = ap->GetAlphaTesting();
+					alphaBlend = ap->GetAlphaBlending();
+				}
 
-			const auto& center = a_geometry->worldBound.center;
+				const bool skinned = runtime.skinInstance.get() != nullptr;
+				const bool inside = touches(a_geometry->worldBound);
 
-			logger::info("[PO pass {:u}] {} ref=0x{:08X} stat=0x{:08X} model={} shape={} bound=({:f},{:f},{:f},r={:f}) tris={:u} verts={:u} stride={:u} vb={:d} ib={:d} vv={:d} iv={:d} alphaFlags=0x{:04X} alphaTest={:d} alphaBlend={:d} skinned={:d} renderer={:d} inside={:d} result={:s} skip={}",
-				passId, reason ? "SKIP" : "COLLECT", refFormID, statFormID, model, shape,
-				center.x, center.y, center.z, a_geometry->worldBound.radius,
-				triData.triangleCount, triData.vertexCount, stride,
-				static_cast<unsigned>(vb), static_cast<unsigned>(ib), static_cast<unsigned>(vv), static_cast<unsigned>(iv),
-				alphaFlags, static_cast<unsigned>(alphaTest), static_cast<unsigned>(alphaBlend),
-				static_cast<unsigned>(skinned), static_cast<unsigned>(renderer != nullptr), static_cast<unsigned>(inside),
-				reason ? "skip" : "collect", reason ? reason : "-");
+				const char* reason = nullptr;
+				if (!tri)
+					reason = "not-tri-shape";
+				else if (!inside)
+					reason = "outside-light-bounds";
+				else if (!renderer)
+					reason = "no-renderer-data";
+				else if (skinned)
+					reason = "skinned";
+				else if (alpha)
+					reason = "alpha-property";
 
-			++meshes;
-			if (reason) {
-				++skipped;
-				++refSkipped;
-			} else {
-				a_shapes.emplace_back(tri);
-				++collected;
-				++refCollected;
-			}
-			return RE::BSVisit::BSVisitControl::kContinue;
-		});
+				const char* shape = tri ? tri->name.c_str() : a_geometry->name.c_str();
 
-		logger::info("[PO pass {:u}] REFDONE ref=0x{:08X} stat=0x{:08X} model={} pos=({:f},{:f},{:f}) rootBound=({:f},{:f},{:f},r={:f}) dist={:f} meshes={:u} collected={:u} skipped={:u}",
-			passId, refFormID, statFormID, model,
-			rootBound.center.x, rootBound.center.y, rootBound.center.z, rootBound.radius,
-			rootBound.center.GetDistance(pos),
-			refCollected + refSkipped, refCollected, refSkipped);
+				if (!shape || !*shape)
+					shape = "<unnamed>";
+
+				const auto& center = a_geometry->worldBound.center;
+
+				logger::info(
+					"[PO pass {}] {} ref=0x{:08X} stat=0x{:08X} model={} shape={} bound=({},{},{},r={}) tris={} verts={} stride={} vb={} ib={} vv={} iv={} alphaFlags=0x{:04X} alphaTest={} alphaBlend={} skinned={} renderer={} inside={} result={} skip={}",
+					passId,
+					reason ? "SKIP" : "COLLECT",
+					static_cast<std::uint32_t>(refFormID),
+					static_cast<std::uint32_t>(statFormID),
+					model, shape,
+					center.x, center.y, center.z,
+					a_geometry->worldBound.radius,
+					static_cast<unsigned>(triData.triangleCount),
+					static_cast<unsigned>(triData.vertexCount),
+					stride,
+					static_cast<unsigned>(vb),
+					static_cast<unsigned>(ib),
+					static_cast<unsigned>(vv),
+					static_cast<unsigned>(iv),
+					static_cast<unsigned>(alphaFlags),
+					static_cast<unsigned>(alphaTest),
+					static_cast<unsigned>(alphaBlend),
+					static_cast<unsigned>(skinned),
+					static_cast<unsigned>(renderer != nullptr),
+					static_cast<unsigned>(inside),
+					reason ? "skip" : "collect",
+					reason ? reason : "-");
+
+				++meshes;
+
+				if (reason) {
+					++skipped;
+					++refSkipped;
+				} else {
+					a_shapes.emplace_back(tri);
+					++collected;
+					++refCollected;
+				}
+
+				return RE::BSVisit::BSVisitControl::kContinue;
+			});
+		logger::info(
+			"[PO pass {}] REFDONE ref=0x{:08X} stat=0x{:08X} model={} rootBound=({},{},{},r={}) dist={} meshes={} collected={} skipped={}",
+			passId,
+			static_cast<std::uint32_t>(refFormID),
+			static_cast<std::uint32_t>(statFormID),
+			model,
+			rootBound.center.x, rootBound.center.y, rootBound.center.z,
+			rootBound.radius,
+			distance,
+			refCollected + refSkipped,
+			refCollected,
+			refSkipped);
 
 		return RE::BSContainer::ForEachResult::kContinue;
 	});
 
-	logger::info("[PO pass {:u}] TARGET end light={:p} form=0x{:08X} pos=({:f},{:f},{:f}) radius={:f} statics={:u} staticsOutside={:u} meshes={:u} collected={:u} skipped={:u} shapesHeld={:u}",
-		passId, reinterpret_cast<const void*>(a_light), a_formID, pos.x, pos.y, pos.z, a_radius,
-		statics, staticsOutside, meshes, collected, skipped, a_shapes.size());
+	logger::info(
+		"[PO pass {}] TARGET end light={} form=0x{:08X} pos=({},{},{}) radius={} statics={} staticsOutside={} meshes={} collected={} skipped={} shapesHeld={}",
+		passId,
+		fmt::ptr(a_light),
+		static_cast<std::uint32_t>(a_formID),
+		pos.x, pos.y, pos.z, a_radius,
+		statics, staticsOutside, meshes, collected, skipped,
+		static_cast<std::uint32_t>(a_shapes.size()));
 }
