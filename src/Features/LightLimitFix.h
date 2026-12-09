@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Buffer.h"
+#include "Features/PointLightOcclusion/PointLightOcclusion.h"
 #include "OverlayFeature.h"
 
 struct LightLimitFix : OverlayFeature
@@ -247,10 +248,13 @@ public:
 		bool EnableParticleLights = true;
 		bool EnableParticleLightsCulling = true;
 		bool EnableLightsVisualisation = false;
+		bool EnablePointLightOcclusion = false;
 		uint LightsVisualisationMode = 0;
 	};
 
 	uint clusterSize[3] = { 16 };
+
+	PointLightOcclusion pointLightOcclusion;
 
 	Settings settings;
 

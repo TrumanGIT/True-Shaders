@@ -10,7 +10,6 @@
 #include "State.h"
 #include "Utils/ExternalEmittance.h"
 
-#include <EASTL/unordered_set.h>
 #include <numbers>
 
 #define I18N_KEY_PREFIX "feature.light_limit_fix."
@@ -20,6 +19,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnableParticleLights,
 	EnableParticleLightsCulling,
 	EnableLightsVisualisation,
+	EnablePointLightOcclusion,
 	LightsVisualisationMode)
 
 static constexpr uint CLUSTER_MAX_LIGHTS = 128;
@@ -29,6 +29,9 @@ void LightLimitFix::DrawSettings()
 	auto shaderCache = globals::shaderCache;
 
 	ImGui::Checkbox(T(TKEY("enable_particle_lights"), "Enable Particle Lights"), &settings.EnableParticleLights);
+
+	ImGui::Checkbox(T(TKEY("enable_poc_debug"), "Enable Point Light Occlusion Collection (debug)"), &settings.EnablePointLightOcclusion);
+	pointLightOcclusion.SetEnabled(settings.EnablePointLightOcclusion);
 
 	ImGui::Spacing();
 
@@ -403,96 +406,6 @@ void LightLimitFix::ClearShaderCache()
 	clusterCullingCS = (ID3D11ComputeShader*)Util::CompileShader(L"Data\\Shaders\\LightLimitFix\\ClusterCullingCS.hlsl", clusterDefines, "cs_5_0");
 }
 
-namespace
-{
-	struct OcclusionTarget
-	{
-		RE::FormID formID = 0;
-		bool collected = false;
-	};
-
-	eastl::unordered_map<const RE::NiLight*, OcclusionTarget> g_occlusionTargets;
-	eastl::unordered_set<const RE::NiLight*> g_currentLights;
-
-	void CollectOcclusionTarget(const RE::NiLight* a_light, RE::FormID a_formID)
-	{
-		const auto pos = a_light->world.translate;
-		const float radius = a_light->GetLightRuntimeData().radius.x;
-		if (radius <= 0.f) {
-			logger::info("[PointLightOcclusion] form 0x{:08X}: radius 0, nothing to block", a_formID);
-			return;
-		}
-
-		const auto touches = [&pos, radius](const RE::NiBound& a_bound) {
-			return pos.GetDistance(a_bound.center) <= radius + a_bound.radius;
-		};
-
-		uint32_t statics = 0, staticsOutside = 0, meshes = 0;
-		uint32_t notTriShape = 0, noRendererData = 0, skinned = 0, alphaTested = 0, meshOutside = 0;
-
-		RE::TES::GetSingleton()->ForEachReference([&](RE::TESObjectREFR* a_ref) -> RE::BSContainer::ForEachResult {
-			if (a_ref->IsDisabled())
-				return RE::BSContainer::ForEachResult::kContinue;
-
-			auto* base = a_ref->GetBaseObject();
-			if (!base || !base->Is(RE::FormType::Static))
-				return RE::BSContainer::ForEachResult::kContinue;
-			++statics;
-
-			auto* root = a_ref->Get3D();
-			if (!root || !touches(root->worldBound)) {
-				++staticsOutside;
-				return RE::BSContainer::ForEachResult::kContinue;
-			}
-
-			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
-				if (!a_geometry->AsTriShape()) {
-					++notTriShape;
-					return RE::BSVisit::BSVisitControl::kContinue;
-				}
-				if (!touches(a_geometry->worldBound)) {
-					++meshOutside;
-					return RE::BSVisit::BSVisitControl::kContinue;
-				}
-
-				auto& data = a_geometry->GetGeometryRuntimeData();
-				if (!data.rendererData) {
-					++noRendererData;
-					return RE::BSVisit::BSVisitControl::kContinue;
-				}
-				if (data.skinInstance.get()) {
-					++skinned;
-					return RE::BSVisit::BSVisitControl::kContinue;
-				}
-				if (data.alphaProperty.get()) {
-					++alphaTested;
-					return RE::BSVisit::BSVisitControl::kContinue;
-				}
-
-				++meshes;
-				logger::info("[PointLightOcclusion] form 0x{:08X} mesh {} '{}'", a_formID, meshes, base->GetName() ? base->GetName() : "<unnamed>");
-				return RE::BSVisit::BSVisitControl::kContinue;
-			});
-			return RE::BSContainer::ForEachResult::kContinue;
-		});
-
-		logger::info("[PointLightOcclusion] form 0x{:08X}: {} meshes in {} statics (statics outside {}, meshes outside {}, notTriShape {}, noRendererData {}, skinned {}, alpha {})",
-			a_formID, meshes, statics, staticsOutside, meshOutside, notTriShape, noRendererData, skinned, alphaTested);
-	}
-
-	void PruneOcclusionTargets()
-	{
-		for (auto it = g_occlusionTargets.begin(); it != g_occlusionTargets.end();) {
-			if (g_currentLights.contains(it->first)) {
-				++it;
-			} else {
-				it = g_occlusionTargets.erase(it);
-			}
-		}
-		g_currentLights.clear();
-	}
-}
-
 void LightLimitFix::UpdateLights()
 {
 	auto smState = globals::game::smState;
@@ -506,6 +419,8 @@ void LightLimitFix::UpdateLights()
 		auto eyePosition = globals::game::frameBufferCached.GetCameraPosAdjust();
 		eyePositionCached = { eyePosition.x, eyePosition.y, eyePosition.z };
 	}
+
+	pointLightOcclusion.BeginFrame(settings.EnablePointLightOcclusion);
 
 	eastl::vector<LightData> lightsData{};
 	lightsData.reserve(MAX_LIGHTS);
@@ -529,7 +444,6 @@ void LightLimitFix::UpdateLights()
 		if (auto bsLight = e.get()) {
 			if (auto niLight = bsLight->light.get()) {
 				if (IsValidLight(bsLight)) {
-					g_currentLights.insert(niLight.get());
 					auto& runtimeData = niLight->GetLightRuntimeData();
 
 					LightData light{};
@@ -544,19 +458,9 @@ void LightLimitFix::UpdateLights()
 						light.fade = runtimeData.fade;
 					}
 
-					if (light.lightFlags.any(LightFlags::LightBleedFix)) {
-						auto* ext = ISLCommon::RuntimeLightDataExt::Get(niLight);
-						auto [it, inserted] = g_occlusionTargets.try_emplace(niLight);
-						if (inserted) {
-							it->second.formID = ext->lighFormId;
-							logger::info("[PointLightOcclusion] test light form 0x{:08X} at ({:f}, {:f}, {:f}) radius {:f}",
-								it->second.formID, niLight->world.translate.x, niLight->world.translate.y, niLight->world.translate.z, niLight->GetLightRuntimeData().radius.x);
-						}
-						// ponytail: collected once per light; a moved light or changed mesh set is not re-collected (phase 6)
-						if (!it->second.collected) {
-							CollectOcclusionTarget(niLight, it->second.formID);
-							it->second.collected = true;
-						}
+					auto* ext = ISLCommon::RuntimeLightDataExt::Get(niLight);
+					if (ext->flags.any(LightFlags::LightBleedFix)) {
+						pointLightOcclusion.Collect(niLight, ext->lighFormId, light.radius);
 					}
 
 					light.fade *= bsLight->lodDimmer;
@@ -596,7 +500,6 @@ void LightLimitFix::UpdateLights()
 			}
 		}
 	};
-
 	for (auto& e : shadowSceneNode->GetRuntimeData().activeLights) {
 		addLight(e);
 	}
@@ -604,7 +507,7 @@ void LightLimitFix::UpdateLights()
 		addLight(e);
 	}
 
-	PruneOcclusionTargets();
+	pointLightOcclusion.EndFrame();
 
 	AddParticleLightsToBuffer(lightsData);
 
