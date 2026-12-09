@@ -84,7 +84,8 @@ namespace SharedData
 	{
 		uint EnableLightsVisualisation;
 		uint LightsVisualisationMode;
-		float2 pad0;
+		uint ShowVisibility;
+		float VisibilityBias;
 		uint4 ClusterSize;
 	};
 

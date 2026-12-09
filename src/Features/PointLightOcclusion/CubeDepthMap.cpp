@@ -254,6 +254,8 @@ void CubeDepthMap::Update(const PointLightOcclusion::Collection& a_collection)
 		lastLight = nullptr;
 		lastRadius = 0.f;
 		lastPassId = 0;
+		cubeDirty = true;
+		cubeReady = false;
 		return;
 	}
 
@@ -279,6 +281,8 @@ void CubeDepthMap::Update(const PointLightOcclusion::Collection& a_collection)
 	lastLight = a_collection.light;
 	lastRadius = a_collection.radius;
 	lastPassId = a_collection.passId;
+	cubeDirty = true;
+	cubeReady = false;
 }
 
 void CubeDepthMap::RebuildGeometry(const PointLightOcclusion::Collection& a_collection)
@@ -553,7 +557,7 @@ bool CubeDepthMap::EnsureResources()
 
 void CubeDepthMap::Render()
 {
-	if (!initialized || shapes.empty())
+	if (!initialized)
 		return;
 
 	RenderCube();
@@ -564,6 +568,8 @@ void CubeDepthMap::RenderCube()
 {
 	auto* context = globals::d3d::context;
 	if (!context || !faceCB || !depthState || !rasterState || !inputLayout)
+		return;
+	if (!cubeDirty)
 		return;
 
 	ScopedState state(context);
@@ -609,6 +615,9 @@ void CubeDepthMap::RenderCube()
 			context->DrawIndexed(shape.indexCount, 0, 0);
 		}
 	}
+
+	cubeDirty = false;
+	cubeReady = true;
 }
 
 void CubeDepthMap::RenderPreviews()
@@ -686,6 +695,8 @@ void CubeDepthMap::Release()
 	lastLight = nullptr;
 	lastRadius = 0.f;
 	lastPassId = 0;
+	cubeDirty = false;
+	cubeReady = false;
 
 	inputLayout = {};
 	cubeTexture = {};

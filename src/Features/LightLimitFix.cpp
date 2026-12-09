@@ -21,6 +21,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnableLightsVisualisation,
 	EnablePointLightOcclusion,
 		OcclusionContrast,
+		ShowVisibility,
+		VisibilityBias,
 		LightsVisualisationMode)
 
 static constexpr uint CLUSTER_MAX_LIGHTS = 128;
@@ -37,6 +39,8 @@ void LightLimitFix::DrawSettings()
 	if (settings.EnablePointLightOcclusion) {
 		ImGui::SliderFloat("Occlusion Preview Contrast", &settings.OcclusionContrast, 0.2f, 3.0f);
 		cubeDepthMap.SetContrast(settings.OcclusionContrast);
+		ImGui::Checkbox("Show Visibility", &settings.ShowVisibility);
+		ImGui::SliderFloat("Visibility Bias", &settings.VisibilityBias, 0.0f, 0.1f, "%.3f");
 		PointLightOcclusion::Collection collection;
 		if (pointLightOcclusion.GetCollection(collection))
 			cubeDepthMap.DrawPreview();
@@ -96,6 +100,8 @@ LightLimitFix::PerFrame LightLimitFix::GetCommonBufferData()
 	PerFrame perFrame{};
 	perFrame.EnableLightsVisualisation = settings.EnableLightsVisualisation;
 	perFrame.LightsVisualisationMode = settings.LightsVisualisationMode;
+	perFrame.ShowVisibility = settings.ShowVisibility ? 1u : 0u;
+	perFrame.VisibilityBias = settings.VisibilityBias;
 	std::copy(clusterSize, clusterSize + 3, perFrame.ClusterSize);
 	return perFrame;
 }
@@ -338,6 +344,15 @@ void LightLimitFix::BSLightingShader_SetupGeometry_After(RE::BSRenderPass*)
 	if (frameChecker.IsNewFrame()) {
 		ID3D11Buffer* buffer = { strictLightDataCB->CB() };
 		context->PSSetConstantBuffers(3, 1, &buffer);
+
+		if (ID3D11ShaderResourceView* cubeSRV = cubeDepthMap.GetCubeSRV()) {
+			context->PSSetShaderResources(38, 1, &cubeSRV);
+			ID3D11ShaderResourceView* bound = nullptr;
+			context->PSGetShaderResources(38, 1, &bound);
+			logger::info("[LightLimitFix] visibility cube SRV t38 bound={}", bound ? static_cast<const void*>(bound) : nullptr);
+			if (bound)
+				bound->Release();
+		}
 	}
 }
 
@@ -479,6 +494,11 @@ void LightLimitFix::UpdateLights()
 					if (ext->flags.any(LightFlags::LightBleedFix)) {
 						pointLightOcclusion.Collect(niLight, ext->lighFormId, light.radius);
 					}
+
+					if (cubeDepthMap.IsCubeReady() && ext->flags.any(LightFlags::LightBleedFix))
+						light.lightFlags.set(LightFlags::LightBleedFix);
+					else
+						light.lightFlags.reset(LightFlags::LightBleedFix);
 
 					light.fade *= bsLight->lodDimmer;
 

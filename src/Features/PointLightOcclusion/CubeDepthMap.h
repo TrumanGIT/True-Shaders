@@ -24,6 +24,8 @@ public:
 	void Render();
 	void DrawPreview();
 	void SetContrast(float a_contrast);
+	ID3D11ShaderResourceView* GetCubeSRV() const { return cubeSRV.get(); }
+	bool IsCubeReady() const { return cubeReady; }
 
 private:
 	struct Shape
@@ -45,6 +47,8 @@ private:
 	float lastRadius = 0.f;
 	std::uint32_t lastPassId = 0;
 	float contrast = 1.0f;
+	bool cubeDirty = false;
+	bool cubeReady = false;
 	bool initialized = false;
 
 	winrt::com_ptr<ID3D11InputLayout> inputLayout;
