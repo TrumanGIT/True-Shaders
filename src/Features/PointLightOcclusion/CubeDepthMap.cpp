@@ -240,6 +240,8 @@ namespace
 
 void CubeDepthMap::SetContrast(float a_contrast)
 {
+	if (contrast != a_contrast)
+		previewDirty = true;
 	contrast = a_contrast;
 }
 
@@ -256,6 +258,7 @@ void CubeDepthMap::Update(const PointLightOcclusion::Collection& a_collection)
 		lastPassId = 0;
 		cubeDirty = true;
 		cubeReady = false;
+		previewDirty = true;
 		return;
 	}
 
@@ -283,6 +286,7 @@ void CubeDepthMap::Update(const PointLightOcclusion::Collection& a_collection)
 	lastPassId = a_collection.passId;
 	cubeDirty = true;
 	cubeReady = false;
+	previewDirty = true;
 }
 
 void CubeDepthMap::RebuildGeometry(const PointLightOcclusion::Collection& a_collection)
@@ -561,7 +565,6 @@ void CubeDepthMap::Render()
 		return;
 
 	RenderCube();
-	RenderPreviews();
 }
 
 void CubeDepthMap::RenderCube()
@@ -671,12 +674,17 @@ void CubeDepthMap::RenderPreviews()
 			context->DrawIndexed(shape.indexCount, 0, 0);
 		}
 	}
+
+	previewDirty = false;
 }
 
 void CubeDepthMap::DrawPreview()
 {
-	if (!initialized || !previewSRVs[0])
+	if (!initialized || shapes.empty() || !previewSRVs[0])
 		return;
+
+	if (previewDirty)
+		RenderPreviews();
 
 	ImGui::Text("Point Light Occlusion Cube Depth");
 	for (int face = 0; face < 6; ++face) {
@@ -697,6 +705,7 @@ void CubeDepthMap::Release()
 	lastPassId = 0;
 	cubeDirty = false;
 	cubeReady = false;
+	previewDirty = true;
 
 	inputLayout = {};
 	cubeTexture = {};

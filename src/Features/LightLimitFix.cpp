@@ -294,6 +294,12 @@ void LightLimitFix::BSLightingShader_SetupGeometry_GeometrySetupConstantPointLig
 
 		SetLightPosition(light, niLight->world.translate, inWorld);
 
+		const bool cubeIsForThisLight = cubeDepthMap.IsCubeReady() && niLight == cubeDepthMap.GetCubeLight();
+		if (cubeIsForThisLight)
+			light.lightFlags.set(LightFlags::LightBleedFix);
+		else
+			light.lightFlags.reset(LightFlags::LightBleedFix);
+
 		if (i < a_pass->numShadowLights) {
 			auto* shadowLight = static_cast<RE::BSShadowLight*>(bsLight);
 			auto& maskIndex = shadowLight->GetRuntimeData().maskIndex;
@@ -350,6 +356,8 @@ void LightLimitFix::BSLightingShader_SetupGeometry_After(RE::BSRenderPass*)
 			ID3D11ShaderResourceView* bound = nullptr;
 			context->PSGetShaderResources(38, 1, &bound);
 			logger::info("[LightLimitFix] visibility cube SRV t38 bound={}", bound ? static_cast<const void*>(bound) : nullptr);
+			if (bound != cubeSRV)
+				logger::error("[LightLimitFix] visibility cube SRV t38 bind check failed");
 			if (bound)
 				bound->Release();
 		}
@@ -495,7 +503,8 @@ void LightLimitFix::UpdateLights()
 						pointLightOcclusion.Collect(niLight, ext->lighFormId, light.radius);
 					}
 
-					if (cubeDepthMap.IsCubeReady() && ext->flags.any(LightFlags::LightBleedFix))
+					const bool cubeIsForThisLight = cubeDepthMap.IsCubeReady() && niLight == cubeDepthMap.GetCubeLight();
+					if (cubeIsForThisLight && ext->flags.any(LightFlags::LightBleedFix))
 						light.lightFlags.set(LightFlags::LightBleedFix);
 					else
 						light.lightFlags.reset(LightFlags::LightBleedFix);

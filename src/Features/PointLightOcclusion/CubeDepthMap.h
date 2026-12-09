@@ -25,6 +25,7 @@ public:
 	void DrawPreview();
 	void SetContrast(float a_contrast);
 	ID3D11ShaderResourceView* GetCubeSRV() const { return cubeSRV.get(); }
+	const RE::NiLight* GetCubeLight() const { return lastLight; }
 	bool IsCubeReady() const { return cubeReady; }
 
 private:
@@ -49,6 +50,7 @@ private:
 	float contrast = 1.0f;
 	bool cubeDirty = false;
 	bool cubeReady = false;
+	bool previewDirty = true;
 	bool initialized = false;
 
 	winrt::com_ptr<ID3D11InputLayout> inputLayout;

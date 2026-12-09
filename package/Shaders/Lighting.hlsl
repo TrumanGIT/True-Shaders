@@ -2310,10 +2310,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 
 	const bool showVisibility = SharedData::lightLimitFixSettings.ShowVisibility != 0;
-	float4 debugColor = 0;
-	bool hasDebug = false;
-	float debugDist = 0;
-	float debugRadius = 0;
+	float4 visibilityColor = 0;
+	bool hasVisibility = false;
 
 	[loop] for (uint lightIndex = 0; lightIndex < totalLightCount; lightIndex++)
 	{
@@ -2329,15 +2327,15 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 
 		if (showVisibility && (light.lightFlags & LightLimitFix::LightFlags::LightBleedFix)) {
-			float3 toPixel = input.WorldPosition.xyz - light.positionWS.xyz;
-			float dist = length(toPixel);
-			float3 dir = toPixel / max(dist, 1e-6);
-			float depth = LightLimitFix::VisibilityCube.SampleLevel(LightLimitFix::VisibilityCubeSampler, dir, 0);
-			bool visible = dist / light.radius - SharedData::lightLimitFixSettings.VisibilityBias <= depth;
-			debugColor = visible ? float4(1, 1, 1, 1) : float4(0, 0, 0, 1);
-			hasDebug = true;
-			debugDist = dist;
-			debugRadius = light.radius;
+			float3 dir = input.WorldPosition.xyz - light.positionWS.xyz;
+			float dist = length(dir);
+			if (dist < light.radius) {
+				float depth = LightLimitFix::VisibilityCube.SampleLevel(LightLimitFix::VisibilityCubeSampler, dir, 0);
+				bool visible = dist / light.radius - SharedData::lightLimitFixSettings.VisibilityBias <= depth;
+				if (visible)
+					visibilityColor = float4(1, 1, 1, 1);
+				hasVisibility = true;
+			}
 		}
 
 		float3 lightDirection = light.positionWS.xyz - input.WorldPosition.xyz;
@@ -2909,11 +2907,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #endif  // defined(LIGHT_LIMIT_FIX)
 
 	#if defined(LIGHT_LIMIT_FIX)
-	if (showVisibility && hasDebug && debugDist < debugRadius) {
-		psout.Diffuse.xyz = debugColor.xyz;
+	if (showVisibility && hasVisibility) {
+		psout.Diffuse.xyz = visibilityColor.xyz;
 		psout.Diffuse.w = 1.0;
 	}
-#endif
+	#endif
 
 	psout.MotionVectors.xy = screenMotionVector.xy;
 	psout.MotionVectors.zw = float2(0, psout.Diffuse.w);
