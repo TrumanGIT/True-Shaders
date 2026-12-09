@@ -22,6 +22,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnablePointLightOcclusion,
 		OcclusionContrast,
 		ShowVisibility,
+		ApplyOcclusion,
 		VisibilityBias,
 		LightsVisualisationMode)
 
@@ -40,6 +41,7 @@ void LightLimitFix::DrawSettings()
 		ImGui::SliderFloat("Occlusion Preview Contrast", &settings.OcclusionContrast, 0.2f, 3.0f);
 		cubeDepthMap.SetContrast(settings.OcclusionContrast);
 		ImGui::Checkbox("Show Visibility", &settings.ShowVisibility);
+		ImGui::Checkbox("Apply Occlusion", &settings.ApplyOcclusion);
 		ImGui::SliderFloat("Visibility Bias", &settings.VisibilityBias, 0.0f, 0.1f, "%.3f");
 		PointLightOcclusion::Collection collection;
 		if (pointLightOcclusion.GetCollection(collection))
@@ -101,6 +103,7 @@ LightLimitFix::PerFrame LightLimitFix::GetCommonBufferData()
 	perFrame.EnableLightsVisualisation = settings.EnableLightsVisualisation;
 	perFrame.LightsVisualisationMode = settings.LightsVisualisationMode;
 	perFrame.ShowVisibility = settings.ShowVisibility ? 1u : 0u;
+	perFrame.ApplyOcclusion = settings.ApplyOcclusion ? 1u : 0u;
 	perFrame.VisibilityBias = settings.VisibilityBias;
 	std::copy(clusterSize, clusterSize + 3, perFrame.ClusterSize);
 	return perFrame;
@@ -294,7 +297,7 @@ void LightLimitFix::BSLightingShader_SetupGeometry_GeometrySetupConstantPointLig
 
 		SetLightPosition(light, niLight->world.translate, inWorld);
 
-		const bool cubeIsForThisLight = cubeDepthMap.IsCubeReady() && niLight == cubeDepthMap.GetCubeLight();
+		const bool cubeIsForThisLight = settings.EnablePointLightOcclusion && cubeDepthMap.IsCubeReady() && niLight == cubeDepthMap.GetCubeLight();
 		if (cubeIsForThisLight)
 			light.lightFlags.set(LightFlags::LightBleedFix);
 		else
@@ -495,7 +498,7 @@ void LightLimitFix::UpdateLights()
 						pointLightOcclusion.Collect(niLight, ext->lighFormId, light.radius);
 					}
 
-					const bool cubeIsForThisLight = cubeDepthMap.IsCubeReady() && niLight == cubeDepthMap.GetCubeLight();
+					const bool cubeIsForThisLight = settings.EnablePointLightOcclusion && cubeDepthMap.IsCubeReady() && niLight == cubeDepthMap.GetCubeLight();
 					if (cubeIsForThisLight && ext->flags.any(LightFlags::LightBleedFix))
 						light.lightFlags.set(LightFlags::LightBleedFix);
 					else

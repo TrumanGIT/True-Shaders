@@ -141,6 +141,7 @@ public:
 		uint ShowVisibility;
 		float VisibilityBias;
 		uint ClusterSize[4];
+		uint ApplyOcclusion;
 	};
 	STATIC_ASSERT_ALIGNAS_16(PerFrame);
 
@@ -253,6 +254,7 @@ public:
 		bool EnablePointLightOcclusion = false;
 		float OcclusionContrast = 1.0f;
 		bool ShowVisibility = false;
+		bool ApplyOcclusion = false;
 		float VisibilityBias = 0.005f;
 		uint LightsVisualisationMode = 0;
 	};

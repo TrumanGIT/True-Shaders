@@ -2310,6 +2310,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 
 	const bool showVisibility = SharedData::lightLimitFixSettings.ShowVisibility != 0;
+	const bool applyOcclusion = SharedData::lightLimitFixSettings.ApplyOcclusion != 0;
 	float4 visibilityColor = 0;
 	bool hasVisibility = false;
 
@@ -2326,15 +2327,19 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				continue;
 		}
 
-		if (showVisibility && (light.lightFlags & LightLimitFix::LightFlags::LightBleedFix)) {
+		const bool isOcclusionLight = (light.lightFlags & LightLimitFix::LightFlags::LightBleedFix) != 0;
+		float visibility = 1.0;
+		if (isOcclusionLight && (applyOcclusion || showVisibility)) {
 			float3 dir = input.WorldPosition.xyz - light.positionWS.xyz;
 			float dist = length(dir);
 			if (dist < light.radius) {
-				float depth = LightLimitFix::VisibilityCube.SampleLevel(SampColorSampler, dir, 0).x;
-				bool visible = dist / light.radius - SharedData::lightLimitFixSettings.VisibilityBias <= depth;
-				if (visible)
-					visibilityColor = float4(1, 1, 1, 1);
-				hasVisibility = true;
+				float depth = LightLimitFix::VisibilityCube.SampleLevel(LightLimitFix::VisibilityCubeSampler, dir, 0);
+				visibility = (dist / light.radius - SharedData::lightLimitFixSettings.VisibilityBias <= depth) ? 1.0 : 0.0;
+				if (showVisibility) {
+					if (visibility > 0.5)
+						visibilityColor = float4(1, 1, 1, 1);
+					hasVisibility = true;
+				}
 			}
 		}
 
@@ -2404,6 +2409,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 		DirectContext pointLightContext;
 		DirectLightingOutput pointLightOutput;
+		if (applyOcclusion && isOcclusionLight)
+			lightShadow *= visibility;
 		float pointLightShadow = lightShadow * parallaxShadow;
 #			if defined(TRUE_PBR)
 		pointLightContext = CreateDirectLightingContext(worldNormal.xyz, coatWorldNormal, vertexNormal.xyz, refractedViewDirection, viewDirection, refractedLightDirection, normalizedLightDirection, lightColor, pointLightShadow, pointLightShadow);
