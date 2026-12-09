@@ -9,6 +9,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <d3dcompiler.h>
+#include <type_traits>
+#include <utility>
 
 namespace
 {
@@ -49,11 +52,50 @@ namespace
 		view._21 = face.Up.x;    view._22 = face.Up.y;    view._23 = face.Up.z;
 		view._31 = face.Forward.x; view._32 = face.Forward.y; view._33 = face.Forward.z;
 
-		const float far = a_radius * 10.0f + 10.0f;
-		auto projection = DirectX::SimpleMath::Matrix::CreatePerspectiveFieldOfViewLH(
-			DirectX::XMConvertToRadians(90.0f), 1.0f, 0.01f, far);
+		const float nearPlane = 0.01f;
+		const float farPlane = a_radius * 10.0f + 10.0f;
+		const float range = farPlane - nearPlane;
+		const float scale = 1.0f / std::tan(0.7853981634f);
+
+		DirectX::SimpleMath::Matrix projection = DirectX::SimpleMath::Matrix::Identity;
+		projection._11 = scale;
+		projection._22 = scale;
+		projection._33 = farPlane / range;
+		projection._34 = (farPlane * nearPlane) / range;
+		projection._43 = 1.0f;
 
 		return projection * view;
+	}
+
+	template <typename T, typename = void>
+	struct has_depth_aspect : std::false_type {};
+	template <typename T>
+	struct has_depth_aspect<T, std::void_t<decltype(std::declval<T&>().DepthStencilAspect)>> : std::true_type {};
+
+	template <typename T, typename = void>
+	struct has_texture_cube : std::false_type {};
+	template <typename T>
+	struct has_texture_cube<T, std::void_t<decltype(std::declval<T&>().TextureCube)>> : std::true_type {};
+
+	template <typename T>
+	void SetDSVAspect(T& a_desc)
+	{
+		if constexpr (has_depth_aspect<T>::value)
+			a_desc.DepthStencilAspect = D3D11_DSVA_ALL;
+		else
+			a_desc.flags = D3D11_DSVA_ALL;
+	}
+
+	template <typename T>
+	void SetCubeSRVDesc(T& a_desc)
+	{
+		if constexpr (has_texture_cube<T>::value) {
+			a_desc.TextureCube.MostDetailedMip = 0;
+			a_desc.TextureCube.MipLevels = 1;
+		} else {
+			a_desc.textureCube.MostDetailedMip = 0;
+			a_desc.textureCube.MipLevels = 1;
+		}
 	}
 
 	class ScopedState
@@ -71,19 +113,19 @@ namespace
 			context->IAGetInputLayout(&inputLayout);
 			context->VSGetShader(&vertexShader, nullptr, 0);
 			context->PSGetShader(&pixelShader, nullptr, 0);
-			context->VSGetConstantBuffers(16, vsConstantBuffers, vsConstantBufferCounts);
-			context->PSGetConstantBuffers(16, psConstantBuffers, psConstantBufferCounts);
+			context->VSGetConstantBuffers(0, 16, vsConstantBuffers);
+			context->PSGetConstantBuffers(0, 16, psConstantBuffers);
 
 			UINT vertexBufferCount = 1;
 			context->IAGetVertexBuffers(0, 1, &vertexBuffer, &vertexStride, &vertexOffset);
 			context->IAGetIndexBuffer(&indexBuffer, &indexFormat, &indexOffset);
-			topology = context->IAGetPrimitiveTopology();
+			context->IAGetPrimitiveTopology(&topology);
 		}
 
 		~ScopedState()
 		{
-			context->VSSetConstantBuffers(16, vsConstantBuffers, vsConstantBufferCounts);
-			context->PSSetConstantBuffers(16, psConstantBuffers, psConstantBufferCounts);
+			context->VSSetConstantBuffers(0, 16, vsConstantBuffers);
+			context->PSSetConstantBuffers(0, 16, psConstantBuffers);
 			context->VSSetShader(vertexShader, nullptr, 0);
 			context->PSSetShader(pixelShader, nullptr, 0);
 			context->IASetInputLayout(inputLayout);
@@ -91,7 +133,7 @@ namespace
 				ID3D11Buffer* vertexBuffer = this->vertexBuffer;
 				UINT stride = this->vertexStride;
 				UINT offset = this->vertexOffset;
-				context->IASetVertexBuffers(0, 1, &vertexBuffer, stride, &offset);
+				context->IASetVertexBuffers(0, 1, &vertexBuffer, &stride, &offset);
 				context->IASetIndexBuffer(indexBuffer, indexFormat, indexOffset);
 			}
 			context->IASetPrimitiveTopology(topology);
@@ -157,9 +199,7 @@ namespace
 		ID3D11VertexShader* vertexShader = nullptr;
 		ID3D11PixelShader* pixelShader = nullptr;
 		ID3D11Buffer* vsConstantBuffers[16]{};
-		UINT vsConstantBufferCounts[16]{};
 		ID3D11Buffer* psConstantBuffers[16]{};
-		UINT psConstantBufferCounts[16]{};
 		ID3D11Buffer* vertexBuffer = nullptr;
 		UINT vertexStride = 0;
 		UINT vertexOffset = 0;
@@ -168,6 +208,39 @@ namespace
 		UINT indexOffset = 0;
 		D3D11_PRIMITIVE_TOPOLOGY topology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
 	};
+
+	bool CompileShader(const wchar_t* a_path, const char* a_entry, const char* a_profile, ID3D11Device* a_device,
+		void* a_shader, bool a_isPixel, ID3DBlob** a_outBlob = nullptr)
+	{
+		ID3DBlob* blob = nullptr;
+		ID3DBlob* errors = nullptr;
+		HRESULT hr = D3DCompileFromFile(a_path, nullptr, nullptr, a_entry, a_profile,
+			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &blob, &errors);
+		if (FAILED(hr)) {
+			logger::error("[CubeDepthMap] shader compile failed: {}",
+				errors ? static_cast<char*>(errors->GetBufferPointer()) : "unknown");
+			if (errors)
+				errors->Release();
+			return false;
+		}
+		if (errors)
+			errors->Release();
+
+		hr = a_isPixel
+			? a_device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, reinterpret_cast<ID3D11PixelShader**>(a_shader))
+			: a_device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, reinterpret_cast<ID3D11VertexShader**>(a_shader));
+		if (FAILED(hr)) {
+			logger::error("[CubeDepthMap] could not create shader {}", a_entry);
+			blob->Release();
+			return false;
+		}
+		if (a_outBlob) {
+			*a_outBlob = blob;
+		} else {
+			blob->Release();
+		}
+		return true;
+	}
 }
 
 void CubeDepthMap::SetContrast(float a_contrast)
@@ -225,11 +298,17 @@ void CubeDepthMap::RebuildGeometry(const PointLightOcclusion::Collection& a_coll
 		const auto* triShape = a_collection.shapes[i].get();
 		if (!triShape)
 			continue;
-		if (i == 7 && triShape->name == "ApoParWall01")
+		if (i == 7 && triShape->name == "ApoParWall01") {
+			logger::info("[CubeDepthMap] skipping shape {} (ApoParWall01:7)", i);
 			continue; // leave ApoParWall01:7 skipped
+		}
 
 		auto& runtime = triShape->GetGeometryRuntimeData();
-		auto& vertexDesc = runtime.vertexDesc;
+		auto* rendererData = runtime.rendererData;
+		if (!rendererData)
+			continue;
+
+		auto& vertexDesc = rendererData->vertexDesc;
 		if (!(vertexDesc.GetFlags() & RE::BSGraphics::Vertex::VF_VERTEX))
 			continue;
 
@@ -239,10 +318,10 @@ void CubeDepthMap::RebuildGeometry(const PointLightOcclusion::Collection& a_coll
 		const uint32_t vertexCount = triShapeData.vertexCount;
 		const uint32_t triangleCount = triShapeData.triangleCount;
 
-		if (!runtime.rawVertexData || !runtime.rawIndexData || vertexCount == 0 || triangleCount == 0)
+		if (!rendererData->rawVertexData || !rendererData->rawIndexData || vertexCount == 0 || triangleCount == 0)
 			continue;
 
-		const auto* positionBase = static_cast<const std::byte*>(runtime.rawVertexData) + positionOffset;
+		const auto* positionBase = static_cast<const std::byte*>(rendererData->rawVertexData) + positionOffset;
 		std::vector<DirectX::SimpleMath::Vector3> positions;
 		positions.reserve(vertexCount);
 		for (uint32_t vertex = 0; vertex < vertexCount; ++vertex) {
@@ -254,35 +333,39 @@ void CubeDepthMap::RebuildGeometry(const PointLightOcclusion::Collection& a_coll
 		}
 
 		const uint32_t indexCount = triangleCount * 3;
-		const auto* indices = static_cast<const uint16_t*>(runtime.rawIndexData);
+		if (indexCount > 0xFFFF) {
+			logger::warn("[CubeDepthMap] shape {} has {} indices, exceeds 16-bit range", i, indexCount);
+			continue;
+		}
+		const auto* indices = static_cast<const uint16_t*>(rendererData->rawIndexData);
 
 		if (stride != 32)
 			logger::warn("[CubeDepthMap] unexpected vertex stride {} (expected 32)", stride);
 		logger::info("[CubeDepthMap] shape {} verts {} stride {} posOffset {} indices {} (16-bit)", i, vertexCount, stride, positionOffset, indexCount);
 
 		Shape shape;
-		D3D11_BUFFER_DESC vertexDescDesc{};
-		vertexDescDesc.Usage = D3D11_USAGE_DEFAULT;
-		vertexDescDesc.ByteWidth = sizeof(DirectX::SimpleMath::Vector3) * positions.size();
-		vertexDescDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-		vertexDescDesc.CPUAccessFlags = 0;
+		D3D11_BUFFER_DESC vertexBufferDesc{};
+		vertexBufferDesc.Usage = D3D11_USAGE_DEFAULT;
+		vertexBufferDesc.ByteWidth = sizeof(DirectX::SimpleMath::Vector3) * positions.size();
+		vertexBufferDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+		vertexBufferDesc.CPUAccessFlags = 0;
 		D3D11_SUBRESOURCE_DATA vertexData{};
-		vertexData.pData = positions.data();
-		vertexData.SysMemPitch = vertexDescDesc.ByteWidth;
+		vertexData.pSysMem = positions.data();
+		vertexData.SysMemPitch = vertexBufferDesc.ByteWidth;
 		vertexData.SysMemSlicePitch = 0;
-		if (FAILED(globals::d3d::device->CreateBuffer(&vertexDescDesc, &vertexData, shape.vertexBuffer.put())))
+		if (FAILED(globals::d3d::device->CreateBuffer(&vertexBufferDesc, &vertexData, shape.vertexBuffer.put())))
 			continue;
 
+		const uint32_t indexSourceBytes = sizeof(uint16_t) * indexCount;
+		uint32_t indexBytes = (indexSourceBytes + 3u) & ~3u;
 		D3D11_BUFFER_DESC indexBufferDesc{};
 		indexBufferDesc.Usage = D3D11_USAGE_DEFAULT;
-		uint32_t indexBytes = sizeof(uint16_t) * indexCount;
-		indexBytes = (indexBytes + 3u) & ~3u;
 		indexBufferDesc.ByteWidth = indexBytes;
 		indexBufferDesc.BindFlags = D3D11_BIND_INDEX_BUFFER;
 		indexBufferDesc.CPUAccessFlags = 0;
 		D3D11_SUBRESOURCE_DATA indexData{};
-		indexData.pData = const_cast<uint16_t*>(indices);
-		indexData.SysMemPitch = 0;
+		indexData.pSysMem = const_cast<uint16_t*>(indices);
+		indexData.SysMemPitch = indexSourceBytes;
 		indexData.SysMemSlicePitch = 0;
 		if (FAILED(globals::d3d::device->CreateBuffer(&indexBufferDesc, &indexData, shape.indexBuffer.put())))
 			continue;
@@ -301,35 +384,37 @@ bool CubeDepthMap::EnsureResources()
 	if (!device)
 		return false;
 
-	vertexShader = reinterpret_cast<ID3D11VertexShader*>(Util::CompileShader(
-		L"Data\\Shaders\\LightLimitFix\\CubeDepthMap.hlsl", {}, "vs_5_0", "VSMain"));
-	depthPixelShader = reinterpret_cast<ID3D11PixelShader*>(Util::CompileShader(
-		L"Data\\Shaders\\LightLimitFix\\CubeDepthMap.hlsl", {}, "ps_5_0", "DepthPSMain"));
-	previewPixelShader = reinterpret_cast<ID3D11PixelShader*>(Util::CompileShader(
-		L"Data\\Shaders\\LightLimitFix\\CubeDepthMap.hlsl", {}, "ps_5_0", "PreviewPSMain"));
-
-	if (!vertexShader || !depthPixelShader || !previewPixelShader) {
-		logger::error("[CubeDepthMap] shader compilation failed");
+	ID3DBlob* vertexBlobRaw = nullptr;
+	ID3D11VertexShader* vertexShaderRaw = nullptr;
+	if (!CompileShader(L"Data\\Shaders\\LightLimitFix\\CubeDepthMap.hlsl", "VSMain", "vs_5_0", device,
+		&vertexShaderRaw, false, &vertexBlobRaw)) {
 		Release();
 		return false;
 	}
+	vertexShader.put(vertexShaderRaw);
+	winrt::com_ptr<ID3DBlob> vertexBlob;
+	vertexBlob.put(vertexBlobRaw);
 
-	winrt::com_ptr<ID3DBlob> shaderBlob;
-	if (FAILED(vertexShader->GetBufferByIndex(0, shaderBlob.put()))) {
-		logger::error("[CubeDepthMap] could not get vertex shader bytecode");
+	ID3D11PixelShader* depthShaderRaw = nullptr;
+	if (!CompileShader(L"Data\\Shaders\\LightLimitFix\\CubeDepthMap.hlsl", "DepthPSMain", "ps_5_0", device,
+		&depthShaderRaw, true)) {
 		Release();
 		return false;
 	}
+	depthPixelShader.put(depthShaderRaw);
 
-	D3D11_INPUT_ELEMENT_DESC inputElement{};
-	inputElement.SemanticName = "POSITION";
-	inputElement.SemanticIndex = 0;
-	inputElement.Format = DXGI_FORMAT_R32G32B32_FLOAT;
-	inputElement.InputSlot = 0;
-	inputElement.AlignedByteOffset = 0;
-	inputElement.InputSlotClass = D3D11_INPUT_PER_VERTEX_DATA;
-	inputElement.InstanceStepRate = 0;
-	if (FAILED(device->CreateInputLayout(&inputElement, 1, shaderBlob->GetBufferPointer(), shaderBlob->GetBufferSize(), inputLayout.put()))) {
+	ID3D11PixelShader* previewShaderRaw = nullptr;
+	if (!CompileShader(L"Data\\Shaders\\LightLimitFix\\CubeDepthMap.hlsl", "PreviewPSMain", "ps_5_0", device,
+		&previewShaderRaw, true)) {
+		Release();
+		return false;
+	}
+	previewPixelShader.put(previewShaderRaw);
+
+	D3D11_INPUT_ELEMENT_DESC inputElements[] = {
+		{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }
+	};
+	if (FAILED(device->CreateInputLayout(inputElements, 1, vertexBlob->GetBufferPointer(), vertexBlob->GetBufferSize(), inputLayout.put()))) {
 		logger::error("[CubeDepthMap] could not create input layout");
 		Release();
 		return false;
@@ -340,6 +425,7 @@ bool CubeDepthMap::EnsureResources()
 	depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
 	depthDesc.DepthFunc = D3D11_COMPARISON_LESS;
 	depthDesc.StencilEnable = FALSE;
+	logger::info("[CubeDepthMap] depth pass: clear=1 compare=LESS cull=none bias=0");
 	if (FAILED(device->CreateDepthStencilState(&depthDesc, depthState.put()))) {
 		logger::error("[CubeDepthMap] could not create depth state");
 		Release();
@@ -391,10 +477,11 @@ bool CubeDepthMap::EnsureResources()
 	for (int face = 0; face < 6; ++face) {
 		D3D11_DEPTH_STENCIL_VIEW_DESC viewDesc{};
 		viewDesc.Format = DXGI_FORMAT_D32_FLOAT;
-		viewDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D_ARRAY;
+		viewDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+		viewDesc.Texture2DArray.MipSlice = 0;
 		viewDesc.Texture2DArray.FirstArraySlice = face;
 		viewDesc.Texture2DArray.ArraySize = 1;
-		viewDesc.DepthStencilAspect = D3D11_DSVA_ALL_FEATURES;
+		SetDSVAspect(viewDesc);
 		if (FAILED(device->CreateDepthStencilView(cubeTexture.get(), &viewDesc, faceDSVs[face].put()))) {
 			logger::error("[CubeDepthMap] could not create face depth view {}", face);
 			Release();
@@ -404,10 +491,8 @@ bool CubeDepthMap::EnsureResources()
 
 	D3D11_SHADER_RESOURCE_VIEW_DESC cubeSRVDesc{};
 	cubeSRVDesc.Format = DXGI_FORMAT_R32_FLOAT;
-	cubeSRVDesc.ViewDimension = D3D11_SRV_DIMENSION_CUBEMAP;
-	cubeSRVDesc.CubeResource.MostDetailedMip = 0;
-	cubeSRVDesc.CubeResource.MipLevels = 1;
-	cubeSRVDesc.CubeResource.WholeArrayMode = TRUE;
+	cubeSRVDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
+	SetCubeSRVDesc(cubeSRVDesc);
 	if (FAILED(device->CreateShaderResourceView(cubeTexture.get(), &cubeSRVDesc, cubeSRV.put()))) {
 		logger::error("[CubeDepthMap] could not create cube SRV");
 		Release();
@@ -459,7 +544,7 @@ bool CubeDepthMap::EnsureResources()
 		depthViewDesc.Format = DXGI_FORMAT_D32_FLOAT;
 		depthViewDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
 		depthViewDesc.Texture2D.MipSlice = 0;
-		depthViewDesc.DepthStencilAspect = D3D11_DSVA_ALL_FEATURES;
+		SetDSVAspect(depthViewDesc);
 		if (FAILED(device->CreateDepthStencilView(previewDepthTextures[face].get(), &depthViewDesc, previewDSVs[face].put()))) {
 			logger::error("[CubeDepthMap] could not create preview DSV");
 			Release();
@@ -535,7 +620,7 @@ void CubeDepthMap::RenderCube()
 			ID3D11Buffer* indexBuffer = shape.indexBuffer.get();
 			UINT stride = sizeof(DirectX::SimpleMath::Vector3);
 			UINT offset = 0;
-			context->IASetVertexBuffers(0, 1, &vertexBuffer, stride, &offset);
+			context->IASetVertexBuffers(0, 1, &vertexBuffer, &stride, &offset);
 			context->IASetIndexBuffer(indexBuffer, DXGI_FORMAT_R16_UINT, 0);
 			context->DrawIndexed(shape.indexCount, 0, 0);
 		}
@@ -569,7 +654,8 @@ void CubeDepthMap::RenderPreviews()
 			context->Unmap(faceCB.get(), 0);
 		}
 
-		context->OMSetRenderTargets(1, previewRTVs[face].getAddressOf(), previewDSVs[face].get());
+		ID3D11RenderTargetView* renderTarget = previewRTVs[face].get();
+		context->OMSetRenderTargets(1, &renderTarget, previewDSVs[face].get());
 		context->ClearRenderTargetView(previewRTVs[face].get(), clearColor);
 		context->ClearDepthStencilView(previewDSVs[face].get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
 
@@ -587,7 +673,7 @@ void CubeDepthMap::RenderPreviews()
 			ID3D11Buffer* indexBuffer = shape.indexBuffer.get();
 			UINT stride = sizeof(DirectX::SimpleMath::Vector3);
 			UINT offset = 0;
-			context->IASetVertexBuffers(0, 1, &vertexBuffer, stride, &offset);
+			context->IASetVertexBuffers(0, 1, &vertexBuffer, &stride, &offset);
 			context->IASetIndexBuffer(indexBuffer, DXGI_FORMAT_R16_UINT, 0);
 			context->DrawIndexed(shape.indexCount, 0, 0);
 		}
@@ -613,28 +699,31 @@ void CubeDepthMap::Release()
 {
 	shapes.clear();
 	lastShapePointers.clear();
+	lastLight = nullptr;
+	lastRadius = 0.f;
+	lastPassId = 0;
 
-	inputLayout.Reset();
-	cubeTexture.Reset();
+	inputLayout = {};
+	cubeTexture = {};
 	for (auto& view : faceDSVs)
-		view.Reset();
-	cubeSRV.Reset();
-	depthState.Reset();
-	rasterState.Reset();
-	faceCB.Reset();
-	vertexShader.Reset();
-	depthPixelShader.Reset();
-	previewPixelShader.Reset();
+		view = {};
+	cubeSRV = {};
+	depthState = {};
+	rasterState = {};
+	faceCB = {};
+	vertexShader = {};
+	depthPixelShader = {};
+	previewPixelShader = {};
 	for (auto& texture : previewTextures)
-		texture.Reset();
+		texture = {};
 	for (auto& texture : previewDepthTextures)
-		texture.Reset();
+		texture = {};
 	for (auto& renderTarget : previewRTVs)
-		renderTarget.Reset();
+		renderTarget = {};
 	for (auto& view : previewDSVs)
-		view.Reset();
+		view = {};
 	for (auto& shaderResource : previewSRVs)
-		shaderResource.Reset();
+		shaderResource = {};
 
 	initialized = false;
 }
