@@ -25,10 +25,21 @@ public:
 	void EndFrame();
 	void Reset();
 
+	struct Collection
+	{
+		const RE::NiLight* light = nullptr;
+		float radius = 0.f;
+		std::uint32_t passId = 0;
+		eastl::vector<RE::NiPointer<RE::BSTriShape>> shapes;
+	};
+
+	bool GetCollection(Collection& a_out) const;
+
 private:
 	struct Target
 	{
 		RE::FormID formID = 0;
+		float radius = 0.f;
 		bool collected = false;
 		eastl::vector<RE::NiPointer<RE::BSTriShape>> shapes;
 	};

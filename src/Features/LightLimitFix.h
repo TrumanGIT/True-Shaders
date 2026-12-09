@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include "Features/PointLightOcclusion/PointLightOcclusion.h"
+#include "Features/PointLightOcclusion/CubeDepthMap.h"
 #include "OverlayFeature.h"
 
 struct LightLimitFix : OverlayFeature
@@ -249,12 +250,14 @@ public:
 		bool EnableParticleLightsCulling = true;
 		bool EnableLightsVisualisation = false;
 		bool EnablePointLightOcclusion = false;
+		float OcclusionContrast = 1.0f;
 		uint LightsVisualisationMode = 0;
 	};
 
 	uint clusterSize[3] = { 16 };
 
 	PointLightOcclusion pointLightOcclusion;
+	CubeDepthMap cubeDepthMap;
 
 	Settings settings;
 

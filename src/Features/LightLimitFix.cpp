@@ -20,7 +20,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnableParticleLightsCulling,
 	EnableLightsVisualisation,
 	EnablePointLightOcclusion,
-	LightsVisualisationMode)
+		OcclusionContrast,
+		LightsVisualisationMode)
 
 static constexpr uint CLUSTER_MAX_LIGHTS = 128;
 
@@ -32,6 +33,14 @@ void LightLimitFix::DrawSettings()
 
 	ImGui::Checkbox(T(TKEY("enable_poc_debug"), "Enable Point Light Occlusion Collection (debug)"), &settings.EnablePointLightOcclusion);
 	pointLightOcclusion.SetEnabled(settings.EnablePointLightOcclusion);
+
+	if (settings.EnablePointLightOcclusion) {
+		ImGui::SliderFloat("Occlusion Preview Contrast", &settings.OcclusionContrast, 0.2f, 3.0f);
+		cubeDepthMap.SetContrast(settings.OcclusionContrast);
+		PointLightOcclusion::Collection collection;
+		if (pointLightOcclusion.GetCollection(collection))
+			cubeDepthMap.DrawPreview();
+	}
 
 	ImGui::Spacing();
 
@@ -358,6 +367,14 @@ void LightLimitFix::Prepass()
 	TracyD3D11Zone(globals::state->tracyCtx, "LightLimitFix Prepass");
 	state->BeginPerfEvent("LightLimitFix Prepass");
 	UpdateLights();
+
+	if (settings.EnablePointLightOcclusion) {
+		PointLightOcclusion::Collection collection;
+		if (pointLightOcclusion.GetCollection(collection)) {
+			cubeDepthMap.Update(collection);
+			cubeDepthMap.Render();
+		}
+	}
 
 	ID3D11ShaderResourceView* views[3]{};
 	views[0] = lights->srv.get();

@@ -42,6 +42,7 @@ void PointLightOcclusion::Collect(const RE::NiLight* a_light, RE::FormID a_formI
 
 	auto it = targets.try_emplace(a_light).first;
 	auto& target = it->second;
+	target.radius = a_radius;
 	if (target.formID != a_formID) {
 		target.formID = a_formID;
 		target.shapes.clear();
@@ -67,6 +68,27 @@ void PointLightOcclusion::EndFrame()
 			it = targets.erase(it);
 	}
 	currentLights.clear();
+}
+
+bool PointLightOcclusion::GetCollection(Collection& a_out) const
+{
+	a_out = {};
+
+	const Target* best = nullptr;
+	for (const auto& entry : targets) {
+		const Target& target = entry.second;
+		if (target.shapes.empty())
+			continue;
+		if (!best || target.shapes.size() > best->shapes.size()) {
+			best = &target;
+			a_out.light = entry.first;
+			a_out.radius = target.radius;
+			a_out.passId = passId;
+			a_out.shapes = target.shapes;
+		}
+	}
+
+	return !a_out.shapes.empty();
 }
 
 
