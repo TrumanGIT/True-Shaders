@@ -1,6 +1,6 @@
 cbuffer FaceConstants : register(b0)
 {
-	float4x4 ViewProj;
+	row_major float4x4 ViewProj;  // C++ uploads rows
 	float Radius;
 	float Contrast;
 	float2 Pad;
@@ -30,18 +30,9 @@ float DepthFor(VertexOutput input)
 	return saturate(length(input.Relative) / max(Radius, 1e-6f));
 }
 
-struct DepthOutput
+float DepthPSMain(VertexOutput input) : SV_Depth
 {
-	float4 Color : SV_Target0;
-	float Depth : SV_Depth;
-};
-
-DepthOutput DepthPSMain(VertexOutput input)
-{
-	DepthOutput output;
-	output.Color = 0.0f;
-	output.Depth = DepthFor(input);
-	return output;
+	return DepthFor(input);
 }
 
 float4 PreviewPSMain(VertexOutput input) : SV_Target0
