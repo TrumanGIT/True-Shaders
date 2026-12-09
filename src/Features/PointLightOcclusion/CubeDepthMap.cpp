@@ -293,6 +293,10 @@ void CubeDepthMap::RebuildGeometry(const PointLightOcclusion::Collection& a_coll
 		const auto* triShape = a_collection.shapes[i].get();
 		if (!triShape)
 			continue;
+		if (i == 7 && triShape->name == "ApoParWall01") {
+			logger::info("[CubeDepthMap] skipping shape {} (ApoParWall01:7)", i);
+			continue; // leave ApoParWall01:7 skipped
+		}
 		auto& runtime = triShape->GetGeometryRuntimeData();
 		auto* rendererData = runtime.rendererData;
 		if (!rendererData)
