@@ -350,17 +350,6 @@ void LightLimitFix::BSLightingShader_SetupGeometry_After(RE::BSRenderPass*)
 	if (frameChecker.IsNewFrame()) {
 		ID3D11Buffer* buffer = { strictLightDataCB->CB() };
 		context->PSSetConstantBuffers(3, 1, &buffer);
-
-		if (ID3D11ShaderResourceView* cubeSRV = cubeDepthMap.GetCubeSRV()) {
-			context->PSSetShaderResources(38, 1, &cubeSRV);
-			ID3D11ShaderResourceView* bound = nullptr;
-			context->PSGetShaderResources(38, 1, &bound);
-			logger::info("[LightLimitFix] visibility cube SRV t38 bound={}", bound ? static_cast<const void*>(bound) : nullptr);
-			if (bound != cubeSRV)
-				logger::error("[LightLimitFix] visibility cube SRV t38 bind check failed");
-			if (bound)
-				bound->Release();
-		}
 	}
 }
 
@@ -404,6 +393,9 @@ void LightLimitFix::Prepass()
 	views[1] = lightIndexList->srv.get();
 	views[2] = lightGrid->srv.get();
 	context->PSSetShaderResources(35, ARRAYSIZE(views), views);
+
+	ID3D11ShaderResourceView* visibilityCube = cubeDepthMap.GetCubeSRV();
+	context->PSSetShaderResources(38, 1, &visibilityCube);
 
 	state->EndPerfEvent();
 }

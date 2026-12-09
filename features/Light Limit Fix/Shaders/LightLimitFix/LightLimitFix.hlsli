@@ -18,13 +18,6 @@ namespace LightLimitFix
 	StructuredBuffer<LightGrid> lightGrid : register(t37);  //16^3
 
 	TextureCube<float> VisibilityCube : register(t38);
-	SamplerState VisibilityCubeSampler : register(s38)
-	{
-		Filter = MIN_MAG_MIP_POINT;
-		AddressU = Clamp;
-		AddressV = Clamp;
-		AddressW = Clamp;
-	};
 
 	bool GetClusterIndex(in float2 uv, in float z, inout uint clusterIndex)
 	{

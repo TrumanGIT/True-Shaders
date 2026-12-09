@@ -2330,7 +2330,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			float3 dir = input.WorldPosition.xyz - light.positionWS.xyz;
 			float dist = length(dir);
 			if (dist < light.radius) {
-				float depth = LightLimitFix::VisibilityCube.SampleLevel(LightLimitFix::VisibilityCubeSampler, dir, 0);
+				float depth = LightLimitFix::VisibilityCube.SampleLevel(SampColorSampler, dir, 0).x;
 				bool visible = dist / light.radius - SharedData::lightLimitFixSettings.VisibilityBias <= depth;
 				if (visible)
 					visibilityColor = float4(1, 1, 1, 1);
