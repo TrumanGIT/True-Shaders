@@ -835,6 +835,12 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 
 #	if defined(LIGHT_LIMIT_FIX)
 #		include "LightLimitFix/LightLimitFix.hlsli"
+#		if defined(LIGHT_BLEED_FIX)
+#			include "LightBleedFix/LightBleedFix.hlsli"
+#			if !defined(SOFT_LIGHTING) && !defined(RIM_LIGHTING) && !defined(BACK_LIGHTING) && !defined(SKIN) && !defined(CS_SKIN) && !defined(SSS) && !defined(HAIR) && !defined(CS_HAIR) && !defined(TRUE_PBR) && !defined(TREE_ANIM) && !defined(EXTENDED_TRANSLUCENCY) && !defined(GLINT)
+#				define LBF_SKIP_BACKFACE 1
+#			endif
+#		endif
 #	endif
 
 #	if defined(ISL) && defined(LIGHT_LIMIT_FIX)
@@ -2388,6 +2394,19 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 		DirectContext pointLightContext;
 		DirectLightingOutput pointLightOutput;
+#			if defined(LIGHT_BLEED_FIX)
+		bool lbfNeeded = (light.lightFlags & LightBleedFix::LightFlag) != 0 &&
+		                 !(light.lightFlags & LightLimitFix::LightFlags::Shadow);
+#				if defined(LBF_SKIP_BACKFACE)
+		bool lbfFacing = lightAngle > 0.0;
+#					if defined(WETNESS_EFFECTS)
+		lbfFacing = lbfFacing || waterRoughnessSpecular < 1;  // wet surfaces use their own normal
+#					endif
+		lbfNeeded = lbfNeeded && lbfFacing;
+#				endif
+		[branch] if (lbfNeeded)
+			lightShadow *= LightBleedFix::GetVisibility(light.positionWS.xyz, input.WorldPosition.xyz, FrameBuffer::CameraPosAdjust.xyz, SampColorSampler);
+#			endif
 		float pointLightShadow = lightShadow * parallaxShadow;
 #			if defined(TRUE_PBR)
 		pointLightContext = CreateDirectLightingContext(worldNormal.xyz, coatWorldNormal, vertexNormal.xyz, refractedViewDirection, viewDirection, refractedLightDirection, normalizedLightDirection, lightColor, pointLightShadow, pointLightShadow);
