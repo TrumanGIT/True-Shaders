@@ -1,4 +1,5 @@
 #include "LightLimitFix.h"
+#include "Features/LightBleedFix.h"
 #include "Effects11.h"
 #include "InverseSquareLighting.h"
 #include "LinearLighting.h"
@@ -257,6 +258,7 @@ void LightLimitFix::BSLightingShader_SetupGeometry_GeometrySetupConstantPointLig
 		LightData light{};
 		light.color = { runtimeData.diffuse.red, runtimeData.diffuse.green, runtimeData.diffuse.blue };
 		light.lightFlags = std::bit_cast<LightFlags>(runtimeData.ambient.red);
+		light.lbfSlot = LightBleedFix::ReadSlot(niLight);
 
 		if (isl.loaded) {
 			isl.ProcessLight(light, bsLight, niLight);
@@ -442,6 +444,7 @@ void LightLimitFix::UpdateLights()
 					LightData light{};
 					light.color = { runtimeData.diffuse.red, runtimeData.diffuse.green, runtimeData.diffuse.blue };
 					light.lightFlags = std::bit_cast<LightFlags>(runtimeData.ambient.red);
+					light.lbfSlot = LightBleedFix::ReadSlot(niLight);
 
 					if (isl.loaded) {
 						isl.ProcessLight(light, bsLight, niLight);

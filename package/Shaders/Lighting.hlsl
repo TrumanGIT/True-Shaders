@@ -2405,7 +2405,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		lbfNeeded = lbfNeeded && lbfFacing;
 #				endif
 		[branch] if (lbfNeeded)
-			lightShadow *= LightBleedFix::GetVisibility(light.positionWS.xyz, input.WorldPosition.xyz, FrameBuffer::CameraPosAdjust.xyz, SampColorSampler);
+			lightShadow *= LightBleedFix::GetVisibility(light.lbfSlot, light.positionWS.xyz, input.WorldPosition.xyz, FrameBuffer::CameraPosAdjust.xyz, SampColorSampler);
 #			endif
 		float pointLightShadow = lightShadow * parallaxShadow;
 #			if defined(TRUE_PBR)

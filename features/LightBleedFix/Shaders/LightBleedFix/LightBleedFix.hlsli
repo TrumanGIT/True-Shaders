@@ -25,14 +25,6 @@ namespace LightBleedFix
 	// Must match the constants in Manager.h: kSwingCap (48) + kMaxSwingLimit (72) + 16 margin = 136 units.
 	static const float MatchDistSq = 136.0 * 136.0;  // 136 units
 
-	uint DebugMode() {
-		[loop] for (uint i = 0; i < MaxLights; i++) {
-			if (Lights[i].Enabled != 0)
-				return (uint)Lights[i].Pad.y;
-		}
-		return 0;
-	}
-
 	static const float2 PcfTaps[8] = {
 		float2(-0.326212, -0.405805), float2(-0.840144, -0.073580),
 		float2(-0.695914,  0.457137), float2(-0.203345,  0.620716),
@@ -40,49 +32,43 @@ namespace LightBleedFix
 		float2( 0.519456,  0.767022), float2( 0.185461, -0.893124)
 	};
 
-	// lightPos and pixelPos are camera-relative (same space as light.positionWS / input.WorldPosition);
-	// worldPositionOffset converts them to world space (FrameBuffer::CameraPosAdjust.xyz).
-	float GetVisibility(float3 lightPos, float3 pixelPos, float3 worldPositionOffset, SamplerState samp)
+	// The cube slot comes from LightLimitFix::LightData::lbfSlot (LightLimitFix.h),
+	// written by the Light Bleed Fix plugin into Overlay.h lbfSlot (CS pad1C).
+	// The slot is slot + 1; 0 means no cube. No position search, no DebugMode scan.
+	// lightPos and pixelPos are camera-relative; cameraPosAdjust converts them to world space.
+	float GetVisibility(uint encodedSlot, float3 lightPos, float3 pixelPos, float3 cameraPosAdjust, SamplerState samp)
 	{
-		float3 lightWS = lightPos + worldPositionOffset;
-		float3 pixelWS = pixelPos + worldPositionOffset;
-		uint best = 0xFFFFFFFFu;
-		float bestSq = MatchDistSq;
-		const uint debugMode = DebugMode();
+		// The plugin writes the debug view into every entry, including disabled ones.
+		const uint dbg = (uint)Lights[0].Pad.y;
 
-		[loop] for (uint i = 0; i < MaxLights; i++) {
-			OccluderLight o = Lights[i];
-			if (o.Enabled == 0)
-				continue;
+		if (encodedSlot == 0 || encodedSlot > MaxLights)
+			return (dbg == 1) ? 0.0 : 1.0;  // no cube for this light yet: vanilla (debug 1 still shows unmatched)
 
-			float3 d = lightWS - o.PositionWS;
-			float distSq = dot(d, d);
-			if (distSq > MatchDistSq)
-				continue;
-			if (best == 0xFFFFFFFFu || distSq < bestSq) {
-				bestSq = distSq;
-				best = i;
-			}
-		}
-		if (best == 0xFFFFFFFFu)
-			return (debugMode == 1) ? 0.0 : 1.0;
+		OccluderLight o = Lights[encodedSlot - 1];
+		if (o.Enabled == 0)
+			return (dbg == 1) ? 0.0 : 1.0;  // slot released or not built yet
 
-		OccluderLight o = Lights[best];
+		float3 lightWS = lightPos + cameraPosAdjust;
+		float3 dm = lightWS - o.PositionWS;
+		if (dot(dm, dm) > MatchDistSq)
+			return 1.0;  // guard: stale slot during a one-frame handover
+
 		// The cube was drawn around the light at its build position (o.PositionWS),
 		// so the live light position must no longer be used as the cube origin.
+		float3 pixelWS = pixelPos + cameraPosAdjust;
 		float3 toPixel = pixelWS - o.PositionWS;
 		float dist = length(toPixel) / o.Radius;
 		float softness = o.Pad.x;
 		float stored = 0.0f;
 
-		if (debugMode == 4 || debugMode == 5 || softness <= 0.001) {
+		if (dbg == 4 || dbg == 5 || softness <= 0.001) {
 			stored = CubeDepth.SampleLevel(samp, float4(toPixel, (float)o.Slot), 0);
-			if (debugMode == 4) return saturate(stored);
-			if (debugMode == 5) return saturate(dist);
+			if (dbg == 4) return saturate(stored);
+			if (dbg == 5) return saturate(dist);
 		}
-		if (debugMode == 2)
+		if (dbg == 2)
 			return 0.0;
-		if (debugMode == 3)
+		if (dbg == 3)
 			return (dist <= 1.0) ? 1.0 : 0.0;
 
 		if (softness <= 0.001) {

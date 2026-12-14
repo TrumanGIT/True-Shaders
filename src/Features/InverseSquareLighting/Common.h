@@ -16,7 +16,7 @@ struct ISLCommon
 		RE::FormID lighFormId;
 		RE::NiColor diffuse;
 		float radius;
-		float pad1C;
+		float lbfSlot;  // Light Bleed Fix cube slot + 1, 0 = none; mirrors plugin Overlay.h lbfSlot (CS pad1C)
 		float size;
 		float fade;
 		std::uint32_t unk138;

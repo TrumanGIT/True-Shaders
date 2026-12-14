@@ -1,6 +1,10 @@
 #pragma once
 
+#include <bit>
+#include <cstdint>
+
 #include "Feature.h"
+#include "Features/InverseSquareLighting/Common.h"
 
 /**
  * @brief Core feature enabling Lighting shader support for Light Bleed Fix.
@@ -16,6 +20,22 @@
  */
 struct LightBleedFix : Feature
 {
+	// Contract with the Light Bleed Fix plugin (must match its include/Overlay.h):
+	//  - overlay flags (RuntimeLightDataExt::flags) bit 16 = gate
+	//  - overlay lbfSlot (RuntimeLightDataExt::lbfSlot; CS pad1C) = cube slot + 1, 0 = none; only meaningful while bit 16 is set
+	static constexpr uint32_t kGateBit = 1u << 16;
+	static constexpr uint32_t kMaxSlots = 32;  // must equal LightBleedFix.hlsli MaxLights and the plugin's kCubeMaxLights
+
+	/** @brief The plugin's slot + 1 for a flagged light; 0 when unflagged, unset or out of range. */
+	static uint32_t ReadSlot(RE::NiLight* a_light) noexcept
+	{
+		const auto* overlay = ISLCommon::RuntimeLightDataExt::Get(a_light);
+		if (!(overlay->flags.underlying() & kGateBit))
+			return 0u;
+		const uint32_t enc = std::bit_cast<uint32_t>(overlay->lbfSlot);
+		return enc <= kMaxSlots ? enc : 0u;
+	}
+
 	virtual inline std::string GetName() override { return "Light Bleed Fix"; }
 	virtual inline std::string GetShortName() override { return "LightBleedFix"; }
 	virtual inline std::string_view GetShaderDefineName() override { return "LIGHT_BLEED_FIX"; }
