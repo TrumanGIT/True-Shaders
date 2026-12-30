@@ -189,6 +189,12 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.Position = FrameBuffer::OffsetClipDepth(vsout.Position, lodDepthBias, reverseProjection);
 #	endif
 
+#	if !defined(TREE_ANIM) && !defined(SKINNED) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(LODLANDNOISE) && !defined(WORLD_MAP)
+	// Must match the depth pass in Utility.hlsl
+	if ((Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsObjectLODTree) != 0)
+		vsout.Position = FrameBuffer::PushObjectLODTreeDepth(viewPos, Proj);
+#	endif
+
 	float2 uv = input.TexCoord0.xy * TexcoordOffset.zw + TexcoordOffset.xy;
 #	if defined(LANDSCAPE)
 	vsout.TexCoord0.zw = (uv * 0.010416667.xx + LandBlendParams.xy) * float2(1, -1) + float2(0, 1);

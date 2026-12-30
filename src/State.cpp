@@ -34,10 +34,47 @@
 static thread_local std::vector<TracyCZoneCtx> s_tracyPerfZones;
 #endif
 
+// Ultra tree LOD is drawn as ordinary lighting geometry with no LOD define, so it is recognised by
+// the shape names DynDOLOD writes to its object LOD files. LOD geometry never has a reference.
+static bool IsObjectLODTree(const RE::BSRenderPass* a_pass)
+{
+	if (a_pass->geometry->GetUserData())
+		return false;
+
+	const char* name = a_pass->geometry->name.c_str();
+	if (!name)
+		return false;
+	if (_strnicmp(name, "treepassthru", 12) == 0)
+		return true;
+
+	if (!a_pass->shaderProperty || !a_pass->shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kTwoSided))
+		return false;
+	for (const char* lodName : { "obj", "objHD", "objpassthru", "obj-LargeRef", "objHD-LargeRef", "objpassthru-LargeRef" }) {
+		if (_stricmp(name, lodName) == 0)
+			return true;
+	}
+	return false;
+}
+
+void State::UpdateObjectLODTreePermutation(RE::BSRenderPass* a_pass)
+{
+	constexpr auto objectLODTree = static_cast<uint32_t>(ExtraShaderDescriptors::IsObjectLODTree);
+	permutationData.ExtraShaderDescriptor &= ~objectLODTree;
+
+	if (!a_pass || !a_pass->geometry || !IsObjectLODTree(a_pass))
+		return;
+
+	permutationData.ExtraShaderDescriptor |= objectLODTree;
+	// The permutation buffer is otherwise only bound to the pixel stage; the vertex stage reads this flag.
+	ID3D11Buffer* buffer = permutationCB->CB();
+	globals::d3d::context->VSSetConstantBuffers(4, 1, &buffer);
+}
+
 void State::UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass)
 {
 	constexpr auto additiveLighting = static_cast<uint32_t>(ExtraShaderDescriptors::AdditiveLighting);
 	permutationData.ExtraShaderDescriptor &= ~additiveLighting;
+	UpdateObjectLODTreePermutation(a_pass);
 
 	if (!a_pass || !a_pass->geometry)
 		return;

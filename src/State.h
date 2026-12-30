@@ -235,6 +235,9 @@ public:
 	 */
 	void UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass);
 
+	/** @brief Flags ultra tree LOD geometry so its depth can be pushed behind the full trees. */
+	void UpdateObjectLODTreePermutation(RE::BSRenderPass* a_pass);
+
 	/** @brief Bitflags describing extra shader-specific properties. */
 	enum class ExtraShaderDescriptors : uint32_t
 	{
@@ -244,7 +247,8 @@ public:
 		GrassSphereNormal = 1 << 3,
 		IsSun = 1 << 4,
 		SuppressExternalEmittance = 1 << 5,
-		AdditiveLighting = 1 << 6
+		AdditiveLighting = 1 << 6,
+		IsObjectLODTree = 1 << 7
 	};
 
 	/** @brief Bitflags describing extra feature-specific properties related to terrain displacement and material models. */

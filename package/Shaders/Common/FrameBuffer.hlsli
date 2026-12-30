@@ -120,6 +120,21 @@ namespace FrameBuffer
 		return OffsetClipDepth(clipPosition, standardOffset, IsReverseProjection());
 	}
 
+	// Moves nearby object LOD trees back in depth only, so the full tree wins while both are loaded.
+	// Every pass that draws them must call this with the same clip position: the depth pass and the
+	// lighting pass have to produce bit-identical depth. Beyond the fade the input is returned as is.
+	precise float4 PushObjectLODTreeDepth(float4 clipPosition, float4x4 projection)
+	{
+		const float pushDistance = 256.0;  // game units
+		precise float4 result = clipPosition;
+		if (clipPosition.w > 1.0 && clipPosition.w < 24576.0) {
+			precise float push = pushDistance * saturate((24576.0 - clipPosition.w) / 8192.0);
+			precise float offset = abs(projection[2][3]) * push / (clipPosition.w + push);
+			result = OffsetClipDepth(clipPosition, offset, IsReverseProjection(projection));
+		}
+		return result;
+	}
+
 	float ToNativeDepth(float standardDepth)
 	{
 #ifdef REVERSE_Z

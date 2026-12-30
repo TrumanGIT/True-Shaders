@@ -1,6 +1,7 @@
 #include "Common/FrameBuffer.hlsli"
 #include "Common/LodLandscape.hlsli"
 #include "Common/Math.hlsli"
+#include "Common/Permutation.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/Skinned.hlsli"
@@ -157,6 +158,11 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.PositionCS.w = positionCS.w;
 #		else
 	vsout.PositionCS = positionCS;
+#			if defined(RENDER_DEPTH) && !defined(RENDER_SHADOWMAP) && !defined(SKINNED) && !defined(TREE_ANIM)
+	// Must match Lighting.hlsl
+	if ((Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsObjectLODTree) != 0)
+		vsout.PositionCS = FrameBuffer::PushObjectLODTreeDepth(positionCS, FrameBuffer::CameraProj);
+#			endif
 #		endif
 
 #		if defined(RENDER_NORMAL)
